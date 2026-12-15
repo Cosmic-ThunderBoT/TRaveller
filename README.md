@@ -207,3 +207,4 @@ Not verified: neither Flutter app (passenger or driver) has been compiled or run
 - Dark theme, Bangla language and accessibility audits are not done.
 - The QR code carries a token only. Ticket scanning in the driver app is not built yet.
 - GPS history and the latest position live in PostgreSQL, not MongoDB as the work plan says, and ETA stays in Node, not FastAPI. This was a deliberate choice to keep one database and one backend; both can be swapped later behind the same API.
+# TRaveller
