@@ -1,0 +1,11 @@
+# Only apps/api goes into the image.
+**/node_modules
+**/.dart_tool
+**/build
+**/.env
+.git
+.turbo
+docs
+apps/admin
+apps/passenger
+apps/driver

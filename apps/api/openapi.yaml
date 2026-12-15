@@ -1,0 +1,261 @@
+openapi: 3.0.3
+info:
+  title: STMS Passenger API
+  version: 1.1.0
+  description: |
+    Contract for the passenger app and the services it talks to. All bodies are JSON.
+    Errors always use `{ "error": { "code", "message", "details?" } }`.
+    Money is BDT. Times are ISO 8601 UTC; the app shows them in Asia/Dhaka.
+servers:
+  - url: http://localhost:4000
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+    serviceKey: { type: apiKey, in: header, name: x-service-key }
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties: { code: { type: string }, message: { type: string }, details: { type: object } }
+    User:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        email: { type: string }
+        phone: { type: string, example: "+8801712345678" }
+        role: { type: string, enum: [passenger, driver, admin] }
+        email_verified: { type: boolean }
+        phone_verified: { type: boolean }
+        home: { type: object, nullable: true, properties: { lat: { type: number }, lng: { type: number }, label: { type: string } } }
+    Tokens:
+      type: object
+      properties: { access_token: { type: string }, refresh_token: { type: string }, expires_in: { type: integer } }
+    Ticket:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        status: { type: string, enum: [valid, listed, cancelled] }
+        seat: { type: string, example: 3B }
+        fare: { type: number }
+        paid_amount: { type: number }
+        qr_payload: { type: string, nullable: true, description: "stms:ticket:<id>:<token>. Token rotates when ownership changes." }
+        can_cancel: { type: boolean }
+        can_resell: { type: boolean }
+        can_review: { type: boolean }
+        refund_percent_now: { type: integer, nullable: true }
+        resale_cap: { type: number }
+    Payment:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        status: { type: string, enum: [initiated, succeeded, failed, expired] }
+        amount: { type: number }
+        checkout_url: { type: string }
+security:
+  - bearer: []
+paths:
+  /auth/register:
+    post:
+      security: []
+      summary: Create account and send email and phone codes
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [name, email, phone, password], properties: { name: { type: string }, email: { type: string }, phone: { type: string }, password: { type: string, minLength: 8 } } } } } }
+      responses: { "201": { description: Created. `dev_otp` is returned only when OTP_DEV_ECHO is on. } , "409": { description: Email or phone already registered }, "422": { description: Validation error } }
+  /auth/verify:
+    post:
+      summary: Confirm a 6-digit code for email or phone
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [channel, code], properties: { channel: { type: string, enum: [email, phone] }, code: { type: string } } } } } }
+      responses: { "200": { description: Updated user }, "400": { description: otp_wrong, otp_expired, otp_missing }, "429": { description: otp_locked } }
+  /auth/resend:
+    post: { summary: Send a new code, responses: { "200": { description: Sent }, "429": { description: otp_too_soon } } }
+  /auth/login:
+    post: { security: [], summary: "Sign in with email or phone", responses: { "200": { description: User and tokens }, "401": { description: bad_credentials } } }
+  /auth/refresh:
+    post: { security: [], summary: "Rotate refresh token. Each token works once.", responses: { "200": { description: New tokens }, "401": { description: invalid_refresh } } }
+  /auth/logout:
+    post: { security: [], summary: Revoke a refresh token, responses: { "200": { description: OK } } }
+  /auth/forgot:
+    post: { security: [], summary: "Send a reset code. Same answer for unknown emails.", responses: { "200": { description: OK } } }
+  /auth/reset:
+    post: { security: [], summary: Set a new password with the code, responses: { "200": { description: OK } } }
+  /me:
+    get: { summary: Current user, responses: { "200": { description: User } } }
+    patch: { summary: "Change name or phone. A new phone must be verified again.", responses: { "200": { description: User } } }
+  /me/home:
+    put: { summary: "Save home location {lat,lng,label}", responses: { "200": { description: User } } }
+    delete: { summary: Remove home location, responses: { "200": { description: User } } }
+  /me/device:
+    put: { summary: "Register the FCM token {fcm_token}", responses: { "200": { description: OK } } }
+  /me/favorites:
+    get: { summary: Saved routes and stops, responses: { "200": { description: "{routes, stops}" } } }
+  /me/favorites/{kind}/{id}:
+    parameters:
+      - { name: kind, in: path, required: true, schema: { type: string, enum: [route, stop] } }
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    put: { summary: Save, responses: { "200": { description: OK } } }
+    delete: { summary: Remove, responses: { "200": { description: OK } } }
+  /segments:
+    get: { security: [], summary: "General, Premium and Elite with the rate per km", responses: { "200": { description: Segments } } }
+  /stops:
+    get: { security: [], summary: "Stops, optional ?q= name filter and ?kind=intercity|intracity (stops served by routes of that kind)", responses: { "200": { description: Stops } } }
+  /routes:
+    get: { security: [], summary: "Routes with kind (intercity or intracity) and stop_names. Optional ?kind=", responses: { "200": { description: Routes } } }
+  /routes/{id}:
+    get: { security: [], summary: Route with ordered stops, offsets and distances, parameters: [{ name: id, in: path, required: true, schema: { type: string } }], responses: { "200": { description: Route } } }
+  /search:
+    get:
+      security: []
+      summary: "Buses between two stops on a date (Dhaka time). Compare fares by segment."
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: uuid } }
+        - { name: to, in: query, required: true, schema: { type: string, format: uuid } }
+        - { name: date, in: query, required: true, schema: { type: string, example: "2026-11-05" } }
+        - { name: segment, in: query, schema: { type: string, enum: [general, premium, elite] } }
+        - { name: kind, in: query, schema: { type: string, enum: [intercity, intracity] } }
+      responses: { "200": { description: "results[] with trip_id, route_kind, bus, from.departs_at, to.arrives_at, duration_minutes, fare, seats_left, resale_available" } }
+  /trips/{id}:
+    get: { security: [], summary: "Trip detail with stops and scheduled times. ?from=&to= adds the fare.", parameters: [{ name: id, in: path, required: true, schema: { type: string } }], responses: { "200": { description: Trip } } }
+  /trips/{id}/seats:
+    get: { security: [], summary: "Seat layout and live status: available, held, booked. `mine` and `resale` flags.", parameters: [{ name: id, in: path, required: true, schema: { type: string } }], responses: { "200": { description: Seats } } }
+  /leave-home:
+    post: { summary: "Equation 1.1. Body {trip_id, stop_id, buffer_minutes?, home_travel_minutes?}", responses: { "200": { description: "leave_at, bus_eta, travel_minutes, buffer_minutes, minutes_until_leave, state (wait, leave_now, missed)" }, "409": { description: no_home } } }
+  /bookings:
+    post:
+      summary: "Hold seats for 10 minutes and start payment. Send an Idempotency-Key header."
+      parameters: [{ name: Idempotency-Key, in: header, schema: { type: string } }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [trip_id, seat_ids, boarding_stop_id, dropoff_stop_id], properties: { trip_id: { type: string }, seat_ids: { type: array, items: { type: string } }, boarding_stop_id: { type: string }, dropoff_stop_id: { type: string } } } } } }
+      responses: { "201": { description: Booking with tickets and payment }, "403": { description: not_verified }, "409": { description: "seat_unavailable, trip_closed, booking_closed" }, "422": { description: validation_error, too_many_seats, bad_stop_order } }
+    get: { summary: Booking history, responses: { "200": { description: Bookings } } }
+  /bookings/{id}:
+    get: { summary: One booking, parameters: [{ name: id, in: path, required: true, schema: { type: string } }], responses: { "200": { description: Booking } } }
+  /payments:
+    get: { summary: Payment history including refunds and payouts, responses: { "200": { description: Payments } } }
+  /payments/{id}:
+    get: { summary: One payment, parameters: [{ name: id, in: path, required: true, schema: { type: string } }], responses: { "200": { description: Payment } } }
+  /payments/{id}/sandbox-confirm:
+    post: { summary: "Sandbox checkout result {outcome: success|failure}. Replaced by a gateway webhook in production.", parameters: [{ name: id, in: path, required: true, schema: { type: string } }], responses: { "200": { description: Booking or resale result }, "402": { description: payment_failed }, "409": { description: "hold_expired, claim_expired" } } }
+  /tickets:
+    get: { summary: "My tickets. ?scope=upcoming|past|all", responses: { "200": { description: Tickets } } }
+  /tickets/{id}:
+    get: { summary: Ticket with QR payload, parameters: [{ name: id, in: path, required: true, schema: { type: string } }], responses: { "200": { description: Ticket } } }
+  /tickets/{id}/cancel:
+    post: { summary: "Cancel by policy. Refund tiers are in config: 90% at 24h or more, 50% at 6h or more, else 0.", parameters: [{ name: id, in: path, required: true, schema: { type: string } }], responses: { "200": { description: "refund, refund_percent" }, "409": { description: "not_cancellable, trip_departed, resale_in_progress" } } }
+  /tickets/{id}/resale:
+    post: { summary: "List a ticket. price <= original fare. Closes 60 minutes before departure.", parameters: [{ name: id, in: path, required: true, schema: { type: string } }], responses: { "201": { description: Listing }, "409": { description: "not_resellable, resale_closed" }, "422": { description: price_above_cap } } }
+  /resale:
+    get: { summary: "Open listings. Filters trip_id, from, to, date. Own listings are hidden.", responses: { "200": { description: Listings } } }
+  /resale/mine:
+    get: { summary: "Listings I sell or buy, with role", responses: { "200": { description: Listings } } }
+  /resale/{id}/claim:
+    post: { summary: "Reserve a listing for 10 minutes and create the payment", parameters: [{ name: id, in: path, required: true, schema: { type: string } }], responses: { "201": { description: "claim_expires_at, payment" }, "409": { description: "listing_unavailable, own_listing, resale_closed" } } }
+  /resale/{id}:
+    delete: { summary: Withdraw an open listing, parameters: [{ name: id, in: path, required: true, schema: { type: string } }], responses: { "200": { description: Cancelled }, "409": { description: resale_in_progress } } }
+  /reviews:
+    post: { summary: "Bus and driver ratings (1 to 5) plus comment. Completed trips you travelled on, once.", responses: { "201": { description: Review }, "403": { description: not_eligible }, "409": { description: "trip_not_completed, already_reviewed" } } }
+    get: { summary: My reviews, responses: { "200": { description: Reviews } } }
+  /complaints:
+    post: { summary: "Complaint or suggestion {kind, message, trip_id?}", responses: { "201": { description: Created } } }
+    get: { summary: My complaints and suggestions, responses: { "200": { description: List } } }
+  /notifications:
+    get: { summary: "Inbox and unread count", responses: { "200": { description: Notifications } } }
+  /notifications/read-all:
+    post: { summary: Mark all read, responses: { "200": { description: OK } } }
+  /notifications/{id}/read:
+    post: { summary: Mark one read, parameters: [{ name: id, in: path, required: true, schema: { type: string } }], responses: { "200": { description: OK } } }
+  /internal/positions:
+    post:
+      security: [{ serviceKey: [] }]
+      summary: "Driver GPS feed (gateway or simulator). Not used by the passenger app."
+      description: |
+        Body: trip_id, lat, lng, optional speed_kmh, heading_deg, accuracy_m, recorded_at (ISO 8601 with offset).
+        Always answers 202 with { ok, accepted, reason? }. A fix is not accepted (accepted false) when: trip_not_started
+        (more than 30 minutes before departure), trip_not_running, time_in_future, too_old (over 15 minutes), low_accuracy
+        (over 200 m), out_of_order, implausible_jump (over 160 km/h implied). The first accepted fix near departure starts
+        the trip, and a fix within 150 m of the last stop completes it.
+      responses: { "202": { description: Accepted or ignored, see body } }
+  /trips/{id}/tracking:
+    get:
+      security: []
+      summary: "Live route read model. Optional query stop_id and dropoff_stop_id add a journey block."
+      description: |
+        Returns position (with heading), snapped point, off_route, traveled_km, remaining_km, remaining_minutes, arrival_at,
+        speed_kmh and speed_basis, authorized stops only (each with remaining_km, remaining_minutes, eta, passed),
+        route { path, traveled, remaining, custom_path, source (admin, osrm or stops) } and trail. Estimates are rule-based, not a trained model.
+        distance_basis is road (measured along the road shape) or official (the admin's km between stops); never straight-line.
+        tracking { state, label, enabled, device_state, last_fix_at, last_fix_age_seconds }. state is one of
+        not_started, waiting (no fix yet), live, stale (no fix for over 60 s), gps_unavailable (driver phone reports location off
+        or no permission), disabled (GPS sharing switched off by an admin), ended.
+      responses: { "200": { description: OK } }
+  /admin/api/stops/{id}:
+    patch: { summary: "Authorize (status active) or deactivate a stop. Blocked while live tickets use it, or for a route's first or last stop.", responses: { "200": { description: OK }, "409": { description: stop_in_use or stop_is_terminal } } }
+  /driver/me:
+    get: { summary: "Driver app. The signed-in driver (role driver, linked to an approved driver).", responses: { "200": { description: OK }, "403": { description: "no_driver_profile or driver_not_active" } } }
+  /driver/trips:
+    get: { summary: "Trips assigned to this driver: running, the next 3 days, finished in the last 12 hours. Each has can_start and reason.", responses: { "200": { description: OK } } }
+  /driver/trips/{id}:
+    get: { summary: "One assigned trip with stops, live state, tracking state and route shape.", responses: { "200": { description: OK }, "403": { description: not_your_trip } } }
+  /driver/trips/{id}/start:
+    post: { summary: "Start an assigned trip, from TRIP_START_EARLY_MINUTES (60) before departure. One running trip per driver.", responses: { "200": { description: OK }, "409": { description: "cannot_start, already_started, other_trip_running" } } }
+  /driver/trips/{id}/end:
+    post: { summary: "End the running trip.", responses: { "200": { description: OK } } }
+  /driver/trips/{id}/positions:
+    post:
+      summary: "GPS fixes from the driver phone, live or from its offline buffer. Body { fixes: [{client_id, lat, lng, speed_kmh?, heading_deg?, accuracy_m?, recorded_at}] }, 1 to 200."
+      description: |
+        Always 200 with { results: [{client_id, status: live|history|duplicate|rejected, reason?}], acked: [client_id], trip_status, tracking_enabled }.
+        The phone deletes every acked fix and must stop sharing when tracking_enabled is false.
+        Only the newest fix that is at most LIVE_FIX_MAX_AGE_SECONDS (120) old and newer than the current position becomes the live position.
+        Older fixes are stored as history only, with their original time. A repeated client_id is ignored.
+        While sharing is off, only fixes recorded before it was switched off are kept. Fixes for a trip not yet started are not acked.
+      responses: { "200": { description: See description } }
+  /driver/trips/{id}/device:
+    post: { summary: "The phone reports its location service: { state: ok | gps_off | no_permission }.", responses: { "200": { description: OK } } }
+  /driver/trips/{id}/navigation:
+    get: { summary: "Turn-by-turn route from ?lat=&lng= to the next stops (up to 10), from OSRM. At most one OSRM call per trip every OSRM_NAV_MIN_SECONDS (20). source is osrm, or route (fallback without steps) when OSRM is off or down.", responses: { "200": { description: "distance_km, duration_min, geometry, legs[{to_stop_id, to_stop, distance_km, duration_min}], steps[{instruction, type, modifier, name, distance_m, location, leg}]" } } }
+  /admin/api/trips/{id}/tracking:
+    post: { summary: "Switch GPS sharing of a scheduled or running trip on or off. Body { enabled, note? }. Audited. Tells the driver, passengers and admins over Socket.IO.", responses: { "200": { description: OK }, "409": { description: trip_over } } }
+  /admin/api/drivers/{id}/login:
+    post: { summary: "Create the driver app login. Body { email, phone?, password }. Phone defaults to the driver's phone.", responses: { "201": { description: Created }, "409": { description: "has_login or account_exists" } } }
+  /admin/api/drivers/{id}/login/password:
+    post: { summary: "Reset the driver app password and sign out its sessions. Body { password }.", responses: { "200": { description: OK } } }
+  /admin/api/routes/{id}:
+    patch: { summary: "Rename a route or change kind (intercity, intracity).", responses: { "200": { description: OK } } }
+  /admin/api/routes/{id}/osrm-path:
+    post: { summary: "Preview of the road shape through the route's stops from OSRM, with road km per stop. Nothing is saved; save with PUT /admin/api/routes/{id}/path.", responses: { "200": { description: OK }, "502": { description: "osrm_error, osrm_no_route or osrm_bad_path" }, "503": { description: osrm_off } } }
+  /admin/api/routes/{id}/path:
+    put: { summary: "Set the road path [[lat,lng],...] of a route, or null for straight lines. Must pass within 3 km of every stop, in order.", responses: { "200": { description: OK }, "422": { description: path_misses_stop, path_order or bad_path } } }
+x-realtime:
+  description: |
+    Socket.IO. Connect with `auth: { token: <access token> }`. Emit `trip:join` with a trip id to watch it.
+    Server events: `seat:update` {trip_id, available, seats[{id,status,resale}]},
+    `bus:location` {trip_id, source, trip_status, position, snapped, off_route, next_stop, current_stop, progress_percent, traveled_km, remaining_km, remaining_minutes, arrival_at, speed_kmh, stops[{stop_id, eta, delay_minutes, passed, remaining_km, remaining_minutes}]},
+    `notification` {id, type, title, body, data, created_at},
+    `tracking:status` {trip_id, enabled, changed_at, note} to the trip room and the assigned driver when an admin switches GPS sharing,
+    `trip:status` {trip_id, status, reason?} to the assigned driver when a trip starts or finishes on arrival,
+    `live:update` {trip_id, tracking, trip_status} to admin accounts (room admins) whenever a live trip changes.
+    `bus:location` also carries distance_basis and tracking (see /trips/{id}/tracking).
+x-notification-events:
+  description: |
+    Every event is stored in the inbox and posted to NOTIFY_SERVICE_URL for push (FCM).
+    Owner of each event is named so nothing is orphaned.
+  events:
+    booking_confirmed: passenger REST core
+    booking_failed: passenger REST core
+    booking_cancelled: passenger REST core
+    resale_listed: passenger REST core
+    resale_sold: passenger REST core
+    resale_completed: passenger REST core
+    resale_expired: passenger REST core
+    resale_cancelled: passenger REST core
+    leave_home: passenger alert job (replace with Nijhum scheduler when it ships)
+    bus_approaching: passenger alert job
+    dropoff_approaching: GPS feed, once per ticket when the bus is within 5 km of the drop-off
+    delay: passenger alert job
+    trip_reminder: passenger alert job
+    departure: fleet and trip service (not built here)
+    arrival: fleet and trip service (not built here)
+    route_change: fleet service (not built here)
+    trip_cancelled: fleet service (not built here)
+    eta_update: ETA service (not built here)

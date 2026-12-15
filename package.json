@@ -1,0 +1,17 @@
+{
+  "name": "traveller",
+  "private": true,
+  "description": "TRaveller: Smart Transportation Management System (STMS). Monorepo with the API, admin dashboard, passenger app and driver app.",
+  "packageManager": "pnpm@9.12.0",
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "test": "turbo run test",
+    "docker:up": "docker compose up --build -d",
+    "docker:down": "docker compose down",
+    "db:upgrade": "docker compose exec api node scripts/upgrade-demo-data.js"
+  },
+  "devDependencies": {
+    "turbo": "^2.3.0"
+  }
+}

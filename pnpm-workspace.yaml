@@ -1,0 +1,4 @@
+# JavaScript apps in the workspace. The Flutter apps (apps/passenger, apps/driver) are managed by Flutter, not pnpm.
+packages:
+  - "apps/api"
+  - "apps/admin"

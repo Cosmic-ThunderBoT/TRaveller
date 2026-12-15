@@ -1,0 +1,24 @@
+# Dependencies and build output
+node_modules/
+.turbo/
+dist/
+apps/admin/dist/
+
+# Flutter
+.dart_tool/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+*.iml
+
+# Secrets and local settings
+.env
+.env.local
+*.keystore
+apps/*/android/key.properties
+
+# OS and editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

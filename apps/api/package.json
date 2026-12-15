@@ -1,0 +1,35 @@
+{
+  "name": "@traveller/api",
+  "version": "1.0.0",
+  "description": "STMS passenger-side REST core: auth, profile, search, booking, resale, payments (sandbox), reviews, notifications, tracking read API",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "db:init": "node db/init.js",
+    "db:seed": "node db/seed.js",
+    "simulate": "node scripts/simulate-bus.js",
+    "test": "node --test --test-concurrency=1 test/*.test.js",
+    "admin:create": "node scripts/create-admin.js",
+    "build:admin": "npm --prefix ../admin install && npm --prefix ../admin run build",
+    "dev": "node src/server.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "express-rate-limit": "^7.4.0",
+    "helmet": "^7.1.0",
+    "jsonwebtoken": "^9.0.2",
+    "nodemailer": "^6.9.14",
+    "pg": "^8.12.0",
+    "socket.io": "^4.7.5",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "socket.io-client": "^4.8.4"
+  }
+}
